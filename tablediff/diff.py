@@ -8,7 +8,7 @@ from itertools import groupby
 
 from tablediff.sources import Source, SourceError, common_kind
 
-ROWS_PER_BUCKET = 1000
+ROWS_PER_BUCKET = 100
 MAX_BUCKETS = 65_536
 
 
