@@ -32,6 +32,7 @@ class Report:
     only_right: int = 0
     changed: int = 0
     duplicate_keys: int = 0
+    changed_by_column: dict[str, int] = field(default_factory=dict)
     examples: list[Difference] = field(default_factory=list)
 
     @property
@@ -167,5 +168,7 @@ def compare(
                 }
                 if changed:
                     report.changed += 1
+                    for name in changed:
+                        report.changed_by_column[name] = report.changed_by_column.get(name, 0) + 1
                     note("changed", key_values, changed)
     return report

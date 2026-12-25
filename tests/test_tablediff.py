@@ -65,7 +65,7 @@ def test_a_change_in_any_column_is_found(pair, column):
                        "2026-01-02", False, "00fe"][column]  # fmt: skip
     report = compare(*pair(ROWS, [tuple(changed), *ROWS[1:]]), ["id"])
     name = ["id", "name", "amount", "ratio", "happened", "seen", "day", "ok", "raw"][column]
-    assert (report.changed, list(report.examples[0].columns)) == (1, [name])
+    assert (report.changed, report.changed_by_column) == (1, {name: 1})
     assert report.examples[0].key == {"id": "1"}
 
 
@@ -148,4 +148,4 @@ def test_choosing_columns(pair):
     left, right = pair([(1, 1, 1)], [(1, 1, 2)], columns, columns)
     assert compare(left, right, ["id"], columns=["a"]).same
     assert compare(left, right, ["id"], exclude=["b"]).same
-    assert compare(left, right, ["id"], columns=["b"]).changed == 1
+    assert compare(left, right, ["id"], columns=["b"]).changed_by_column == {"b": 1}

@@ -20,6 +20,8 @@ def render(report: Report) -> str:
         f"DIFFERENT: {report.only_left:,} only left, {report.only_right:,} only right, "
         f"{report.changed:,} changed, {report.duplicate_keys:,} keys repeated unequally"
     )
+    for name, count in sorted(report.changed_by_column.items(), key=lambda item: -item[1]):
+        lines.append(f"  {name}: {count:,} changed")
     signs = {"only_left": "-", "only_right": "+", "changed": "~", "duplicate_key": "!"}
     for example in report.examples:
         key = ", ".join(f"{name}={value}" for name, value in example.key.items())
