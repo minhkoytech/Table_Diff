@@ -2,6 +2,7 @@ import duckdb
 import pytest
 
 from tablediff import SourceError, compare, open_source
+from tablediff.cli import main
 
 COLUMNS = """id bigint, name varchar, amount decimal(12, 3), ratio double precision, happened timestamp,
              seen timestamp with time zone, day date, ok boolean, raw {bytes}"""
@@ -129,6 +130,17 @@ def test_unsupported_and_mismatched_types(pair):
     left, right = pair([(1, "a")], [(1, 5)], "id integer, v varchar", "id integer, v integer")
     with pytest.raises(SourceError, match="'v'"):
         compare(left, right, ["id"])
+
+
+def test_cli_on_parquet(tmp_path, capsys):
+    a, b = tmp_path / "a.parquet", tmp_path / "b.parquet"
+    duckdb.sql(f"copy (select range as id, range * 2 as v from range(10)) to '{a}'")
+    duckdb.sql(f"copy (select range as id, if(range = 3, 0, range * 2) as v from range(10)) to '{b}'")
+    assert main([str(a), str(a), "--key", "id"]) == 0
+    assert main([str(a), str(b), "--key", "id"]) == 1
+    assert "~ id=3  v: '6' -> '0'" in capsys.readouterr().out
+    assert main([str(a), str(b), "--key", "nope"]) == 2
+    assert main([str(tmp_path / "none.duckdb#t"), str(b), "--key", "id"]) == 2
 
 
 def test_choosing_columns(pair):

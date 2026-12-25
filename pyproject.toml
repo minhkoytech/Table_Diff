@@ -5,6 +5,9 @@ description = "Find the rows that differ between two tables in DuckDB or Parquet
 requires-python = ">=3.11"
 dependencies = ["duckdb>=1.4,<3"]
 
+[project.scripts]
+tablediff = "tablediff.cli:main"
+
 [build-system]
 requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
