@@ -41,7 +41,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="tablediff",
         description="Find the rows that differ between two tables.",
-        epilog="An address is file.duckdb#table or file.parquet. "
+        epilog="An address is postgresql://user@host/db#schema.table, file.duckdb#table or file.parquet. "
         "Exit status: 0 same, 1 different, 2 could not compare.",
     )
     parser.add_argument("left")

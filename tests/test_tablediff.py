@@ -1,14 +1,20 @@
+"""Every case runs on DuckDB, and also on Postgres against DuckDB when TABLEDIFF_TEST_PG holds an address."""
+
 import json
+import os
 
 import duckdb
+import psycopg
 import pytest
 
 from tablediff import SourceError, compare, open_source
 from tablediff.cli import main
 
+PG = os.environ.get("TABLEDIFF_TEST_PG")
 COLUMNS = """id bigint, name varchar, amount decimal(12, 3), ratio double precision, happened timestamp,
              seen timestamp with time zone, day date, ok boolean, raw {bytes}"""
 DUCKDB_COLUMNS = COLUMNS.format(bytes="blob")
+POSTGRES_COLUMNS = COLUMNS.format(bytes="bytea")
 ROWS = [
     (1, "Hà Nội", "1.500", 0.1, "2026-01-01 00:00:00", "2026-01-01 07:00:00+07", "2026-01-01", True, "00ff"),
     (2, "", "100", 1e20, "1969-12-31 23:59:59.999999", "2026-01-01 00:00:00+00", "0099-01-01", False, ""),
@@ -37,15 +43,31 @@ def make_duckdb(path, rows, columns=DUCKDB_COLUMNS):
     return f"{path}#t"
 
 
-@pytest.fixture
-def pair(tmp_path):
-    """A function giving (left, right) sources for two lists of rows."""
+def make_postgres(rows, columns=POSTGRES_COLUMNS):
+    with psycopg.connect(PG) as connection, connection.cursor() as cursor:
+        cursor.execute("drop table if exists tablediff_test")
+        cursor.execute(f"create table tablediff_test ({columns})")
+        if rows:
+            cursor.executemany(insert("tablediff_test", rows, "%s", "decode(%s, 'hex')"), rows)
+    return f"{PG}#tablediff_test"
+
+
+@pytest.fixture(params=["duckdb", "postgres"])
+def pair(request, tmp_path):
+    """A function giving (left, right) sources for two lists of rows. The right one is always DuckDB."""
+    if request.param == "postgres" and not PG:
+        pytest.skip("TABLEDIFF_TEST_PG is not set")
     opened = []
 
-    def build(left, right, left_columns=DUCKDB_COLUMNS, right_columns=DUCKDB_COLUMNS):
-        make_duckdb(tmp_path / "left.duckdb", left, left_columns)
-        make_duckdb(tmp_path / "right.duckdb", right, right_columns)
-        opened.extend(open_source(f"{tmp_path / side}.duckdb#t") for side in ("left", "right"))
+    def build(left, right, left_columns=None, right_columns=None):
+        first = [left_columns] if left_columns else []
+        second = [right_columns] if right_columns else []
+        if request.param == "postgres":
+            addresses = [make_postgres(left, *first)]
+        else:
+            addresses = [make_duckdb(tmp_path / "left.duckdb", left, *first)]
+        addresses.append(make_duckdb(tmp_path / "right.duckdb", right, *second))
+        opened.extend(open_source(address) for address in addresses)
         return opened
 
     yield build
@@ -145,6 +167,11 @@ def test_cli_on_parquet(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["changed_by_column"] == {"v": 1}
     assert main([str(a), str(b), "--key", "nope"]) == 2
     assert main([str(tmp_path / "none.duckdb#t"), str(b), "--key", "id"]) == 2
+
+
+def test_errors_do_not_show_the_password(capsys):
+    assert main(["postgresql://u:hunter2@127.0.0.1:1/db#t", "x.parquet", "--key", "id"]) == 2
+    assert "hunter2" not in capsys.readouterr().err
 
 
 def test_choosing_columns(pair):

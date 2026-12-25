@@ -1,6 +1,6 @@
-"""DuckDB behind a small interface, so that other databases can follow.
+"""Postgres and DuckDB behind one small interface.
 
-Every database must turn the same value into the same text, or equal rows would get different hashes.
+Both databases must turn the same value into the same text, or equal rows would get different hashes.
 `text_of` is where each one's own habits are ironed out.
 """
 
@@ -9,6 +9,8 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import duckdb
+import psycopg
+from psycopg import sql
 
 
 class SourceError(Exception):
@@ -158,11 +160,66 @@ class DuckDB(Source):
         self.connection.close()
 
 
+class Postgres(Source):
+    def __init__(self, address: str, table: str):
+        try:
+            self.connection = psycopg.connect(address, connect_timeout=10)
+        except psycopg.Error as error:
+            raise SourceError(f"cannot connect to Postgres: {str(error).splitlines()[0]}") from error
+        # One snapshot for every query, so rows written meanwhile cannot look like differences.
+        self.connection.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
+        self.connection.read_only = True
+        self.connection.execute("set local datestyle to 'ISO, YMD'")
+        self.table = ".".join(quote(part) for part in table.split("."))
+        try:
+            found = self.connection.execute(
+                "select attname, format_type(atttypid, atttypmod) from pg_attribute "
+                "where attrelid = %s::regclass and attnum > 0 and not attisdropped order by attnum",
+                [self.table],
+            ).fetchall()
+        except psycopg.Error as error:
+            self.close()
+            raise SourceError(f"cannot read table {table}: {str(error).splitlines()[0]}") from error
+        self.columns = {name: kind_of(type_name) for name, type_name in found}
+
+    def text_of(self, column, kind, digits):
+        if kind == "float":
+            # Through text, because a direct cast from float to numeric keeps only 15 digits.
+            return f"trim_scale(round({column}::text::numeric, {digits}))::text"
+        if kind == "decimal":
+            return f"trim_scale({column}::numeric)::text"
+        if kind in ("timestamp", "timestamptz"):
+            micros = f"(extract(epoch from {column}) * 1000000)::bigint::text"
+            return f"case when isfinite({column}) then {micros} else {column}::text end"
+        if kind == "bytes":
+            return f"encode({column}, 'hex')"
+        return f"{column}::text"
+
+    def hash_of(self, text):
+        return f"('x' || substr(md5({text}), 1, 15))::bit(60)::bigint"
+
+    def rows(self, query):
+        # A named cursor keeps the result on the server and sends it in pieces.
+        with self.connection.cursor(name="tablediff") as cursor:
+            cursor.itersize = 10_000
+            cursor.execute(sql.SQL(query))
+            yield from cursor
+
+    def close(self):
+        self.connection.close()
+
+
 def open_source(address: str) -> Source:
-    """`file.duckdb#table` or `file.parquet` (`*` allowed)."""
+    """`postgresql://user@host/db#schema.table`, `file.duckdb#table` or `file.parquet` (`*` allowed)."""
     place, _, table = address.partition("#")
+    if place.startswith(("postgresql://", "postgres://")):
+        if not table:
+            raise SourceError("a Postgres address needs a table: postgresql://user@host/db#schema.table")
+        return Postgres(place, table)
     if place.endswith(".parquet"):
         return DuckDB(place, None)
     if table:
         return DuckDB(place, table)
-    raise SourceError(f"cannot tell what {place!r} is: expected file.duckdb#table or .parquet")
+    raise SourceError(
+        f"cannot tell what {place!r} is: expected postgresql://...#table, file.duckdb#table or .parquet"
+    )
