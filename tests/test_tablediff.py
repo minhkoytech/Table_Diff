@@ -1,3 +1,5 @@
+import json
+
 import duckdb
 import pytest
 
@@ -139,6 +141,8 @@ def test_cli_on_parquet(tmp_path, capsys):
     assert main([str(a), str(a), "--key", "id"]) == 0
     assert main([str(a), str(b), "--key", "id"]) == 1
     assert "~ id=3  v: '6' -> '0'" in capsys.readouterr().out
+    assert main([str(a), str(b), "--key", "id", "--json"]) == 1
+    assert json.loads(capsys.readouterr().out)["changed_by_column"] == {"v": 1}
     assert main([str(a), str(b), "--key", "nope"]) == 2
     assert main([str(tmp_path / "none.duckdb#t"), str(b), "--key", "id"]) == 2
 

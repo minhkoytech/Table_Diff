@@ -1,5 +1,7 @@
 import argparse
+import json
 import sys
+from dataclasses import asdict
 
 from tablediff.diff import Report, compare
 from tablediff.sources import SourceError, open_source
@@ -51,6 +53,7 @@ def main(argv: list[str] | None = None) -> int:
         "--float-digits", type=int, default=6, help="decimals that count in floats (default 6)"
     )
     parser.add_argument("--limit", type=int, default=20, help="differences to print (default 20)")
+    parser.add_argument("--json", action="store_true", help="print the report as JSON")
     args = parser.parse_args(argv)
 
     opened = []
@@ -64,7 +67,7 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         for source in opened:
             source.close()
-    print(render(report))
+    print(json.dumps({"same": report.same, **asdict(report)}, default=str) if args.json else render(report))
     return 0 if report.same else 1
 
 
