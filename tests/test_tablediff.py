@@ -57,6 +57,17 @@ def test_same_values_hash_the_same_in_both_databases(pair):
     assert report.buckets_read == 0
 
 
+@pytest.mark.parametrize("column", range(1, 9))
+def test_a_change_in_any_column_is_found(pair, column):
+    changed = list(ROWS[0])
+    changed[column] = [None, "Ha Noi", "1.501", 0.2, "2026-01-01 00:00:00.000001", "2026-01-01 07:00:01+07",
+                       "2026-01-02", False, "00fe"][column]  # fmt: skip
+    report = compare(*pair(ROWS, [tuple(changed), *ROWS[1:]]), ["id"])
+    name = ["id", "name", "amount", "ratio", "happened", "seen", "day", "ok", "raw"][column]
+    assert (report.changed, list(report.examples[0].columns)) == (1, [name])
+    assert report.examples[0].key == {"id": "1"}
+
+
 def test_missing_and_extra_rows(pair):
     report = compare(*pair(ROWS[:-1], ROWS[1:]), ["id"])
     assert (report.only_left, report.only_right, report.changed) == (1, 1, 0)
