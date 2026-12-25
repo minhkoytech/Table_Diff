@@ -1,6 +1,19 @@
-"""Column types, sorted into the few kinds that matter for comparing."""
+"""DuckDB behind a small interface, so that other databases can follow.
+
+Every database must turn the same value into the same text, or equal rows would get different hashes.
+`text_of` is where each one's own habits are ironed out.
+"""
 
 import re
+from collections.abc import Iterator
+from pathlib import Path
+
+import duckdb
+
+
+class SourceError(Exception):
+    """Something the user can fix: a wrong address, table, column or type."""
+
 
 KINDS = {
     "int": "smallint integer bigint tinyint hugeint utinyint usmallint uinteger ubigint uhugeint",
@@ -33,3 +46,117 @@ def common_kind(left: str, right: str) -> str | None:
     if left in numbers and right in numbers:
         return max(left, right, key=numbers.get)
     return None
+
+
+def quote(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+class Source:
+    """Subclasses set `table` (SQL text for FROM), `columns` ({name: kind}) and the methods below."""
+
+    table: str
+    columns: dict[str, str]
+
+    def text_of(self, column: str, kind: str, digits: int) -> str:
+        raise NotImplementedError
+
+    def hash_of(self, text: str) -> str:
+        """SQL for the first 60 bits of the text's MD5, as a bigint."""
+        raise NotImplementedError
+
+    def rows(self, query: str) -> Iterator[tuple]:
+        raise NotImplementedError
+
+    def close(self) -> None:
+        raise NotImplementedError
+
+    def _packed(self, columns: dict[str, str], digits: int) -> str:
+        """Join values so that no two different rows read the same: each has its length, NULL has none."""
+        parts = []
+        for name, kind in columns.items():
+            text = self.text_of(quote(name), kind, digits)
+            parts.append(f"coalesce('v' || length({text}) || ':' || {text}, 'n')")
+        return " || ".join(parts)
+
+    def _bucket(self, key: dict[str, str], buckets: int, digits: int) -> str:
+        return f"({self.hash_of(self._packed(key, digits))} % {int(buckets)})"
+
+    def count(self) -> int:
+        return next(self.rows(f"select count(*) from {self.table}"))[0]
+
+    def checksums(self, key: dict, values: dict, buckets: int, digits: int) -> dict[int, tuple[int, int]]:
+        """{bucket: (rows, sum of row hashes)}. A sum does not depend on the order rows are read in."""
+        row = self.hash_of(self._packed(key | values, digits))
+        query = (
+            f"select {self._bucket(key, buckets, digits)}, count(*), sum({row}) from {self.table} group by 1"
+        )
+        return {bucket: (count, int(total)) for bucket, count, total in self.rows(query)}
+
+    def fetch(self, key: dict, values: dict, buckets: int, wanted: list[int], digits: int) -> Iterator[tuple]:
+        """Rows of the wanted buckets as (bucket, key..., values...), in bucket order."""
+        fields = [
+            quote(name) if kind == "float" else self.text_of(quote(name), kind, digits)
+            for name, kind in (key | values).items()
+        ]
+        bucket = self._bucket(key, buckets, digits)
+        chosen = "" if len(wanted) == buckets else f"where {bucket} in ({', '.join(map(str, wanted))})"
+        return self.rows(f"select {bucket}, {', '.join(fields)} from {self.table} {chosen} order by 1")
+
+
+class DuckDB(Source):
+    def __init__(self, path: str, table: str):
+        if not Path(path).exists():
+            raise SourceError(f"no such file: {path}")
+        self.connection = duckdb.connect(path, read_only=True)
+        self.table = ".".join(quote(part) for part in table.split("."))
+        try:
+            described = self.connection.execute(f"describe select * from {self.table}").fetchall()
+        except duckdb.Error as error:
+            self.close()
+            raise SourceError(f"cannot read {path}: {str(error).splitlines()[0]}") from error
+        self.columns = {row[0]: kind_of(row[1]) for row in described}
+
+    def text_of(self, column, kind, digits):
+        if kind == "float":
+            # Through text, because a direct cast shows binary noise (1e20 gains 4764.73).
+            number = self._trimmed(f"try_cast({column}::varchar as decimal(38, {digits}))")
+            infinity = f"case when {column} > 0 then 'Infinity' else '-Infinity' end"
+            return (
+                f"case when isnan({column}::double) then 'NaN' when isinf({column}::double) then {infinity} "
+                f"else {number} end"
+            )
+        if kind == "decimal":
+            return self._trimmed(column)
+        if kind in ("timestamp", "timestamptz"):
+            return f"case when isfinite({column}) then epoch_us({column})::varchar else {column}::varchar end"
+        if kind == "bytes":
+            return f"lower(hex({column}))"
+        return f"{column}::varchar"
+
+    @staticmethod
+    def _trimmed(number: str) -> str:
+        """1.500 -> 1.5 and 2.00 -> 2, but 100 stays 100."""
+        return (
+            f"case when contains({number}::varchar, '.') "
+            f"then rtrim(rtrim({number}::varchar, '0'), '.') else {number}::varchar end"
+        )
+
+    def hash_of(self, text):
+        return f"('0x' || substr(md5({text}), 1, 15))::bigint"
+
+    def rows(self, query):
+        cursor = self.connection.cursor().execute(query)
+        while batch := cursor.fetchmany(10_000):
+            yield from batch
+
+    def close(self):
+        self.connection.close()
+
+
+def open_source(address: str) -> Source:
+    """`file.duckdb#table`."""
+    place, _, table = address.partition("#")
+    if table:
+        return DuckDB(place, table)
+    raise SourceError(f"cannot tell what {place!r} is: expected file.duckdb#table")
