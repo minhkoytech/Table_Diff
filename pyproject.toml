@@ -1,0 +1,27 @@
+[project]
+name = "tablediff"
+version = "0.1.0"
+description = "Find the rows that differ between two tables in DuckDB or Parquet"
+requires-python = ">=3.11"
+dependencies = ["duckdb>=1.4,<3"]
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["tablediff"]
+
+[dependency-groups]
+dev = ["pytest==9.2.0", "ruff==0.17.6"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
