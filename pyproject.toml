@@ -2,6 +2,7 @@
 name = "tablediff"
 version = "0.1.0"
 description = "Find the rows that differ between two tables in Postgres, DuckDB or Parquet"
+readme = "README.md"
 requires-python = ">=3.11"
 dependencies = ["duckdb>=1.4,<3", "psycopg[binary]>=3.2,<4"]
 
