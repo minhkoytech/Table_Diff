@@ -62,6 +62,19 @@ def test_missing_and_extra_rows(pair):
     assert (report.only_left, report.only_right, report.changed) == (1, 1, 0)
 
 
+def test_moving_text_between_columns_is_a_change(pair):
+    columns = "id integer, a varchar, b varchar"
+    assert compare(*pair([(1, "xy", "z")], [(1, "x", "yz")], columns, columns), ["id"]).changed == 1
+
+
+def test_a_two_column_key(pair):
+    columns = "a integer, b varchar, v integer"
+    report = compare(
+        *pair([(1, "x", 1), (1, "y", 2)], [(1, "x", 1), (1, "y", 3)], columns, columns), ["a", "b"]
+    )
+    assert report.examples[0].key == {"a": "1", "b": "y"}
+
+
 def test_empty_tables(pair):
     left, right = pair([], ROWS)
     assert compare(left, right, ["id"]).only_right == len(ROWS)
