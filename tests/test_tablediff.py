@@ -1,7 +1,7 @@
 import duckdb
 import pytest
 
-from tablediff import compare, open_source
+from tablediff import SourceError, compare, open_source
 
 COLUMNS = """id bigint, name varchar, amount decimal(12, 3), ratio double precision, happened timestamp,
              seen timestamp with time zone, day date, ok boolean, raw {bytes}"""
@@ -62,6 +62,11 @@ def test_missing_and_extra_rows(pair):
     assert (report.only_left, report.only_right, report.changed) == (1, 1, 0)
 
 
+def test_number_types_and_scales_may_differ(pair):
+    left, right = "id integer, n numeric(10, 2)", "id decimal(20, 4), n bigint"
+    assert compare(*pair([(1, 100), (2, -5), (3, 0)], [(1, 100), (2, -5), (3, 0)], left, right), ["id"]).same
+
+
 def test_moving_text_between_columns_is_a_change(pair):
     columns = "id integer, a varchar, b varchar"
     assert compare(*pair([(1, "xy", "z")], [(1, "x", "yz")], columns, columns), ["id"]).changed == 1
@@ -79,3 +84,15 @@ def test_empty_tables(pair):
     left, right = pair([], ROWS)
     assert compare(left, right, ["id"]).only_right == len(ROWS)
     assert compare(left, left, ["id"]).same
+
+
+def test_columns_on_one_side_only(pair):
+    left, right = pair([(1, 2)], [(1,)], "id integer, extra integer", "id integer")
+    report = compare(left, right, ["id"])
+    assert not report.same and report.columns_only_left == ["extra"]
+
+
+def test_unsupported_and_mismatched_types(pair):
+    left, right = pair([(1, "a")], [(1, 5)], "id integer, v varchar", "id integer, v integer")
+    with pytest.raises(SourceError, match="'v'"):
+        compare(left, right, ["id"])
