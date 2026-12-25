@@ -98,6 +98,13 @@ def test_a_two_column_key(pair):
     assert report.examples[0].key == {"a": "1", "b": "y"}
 
 
+def test_repeated_keys(pair):
+    columns = "id integer, v integer"
+    same = [(1, 10), (1, 11), (2, 5)]
+    report = compare(*pair(same, [(1, 10), (2, 5)], columns, columns), ["id"])
+    assert (report.duplicate_keys, report.changed, report.only_left) == (1, 0, 0)
+
+
 def test_empty_tables(pair):
     left, right = pair([], ROWS)
     assert compare(left, right, ["id"]).only_right == len(ROWS)

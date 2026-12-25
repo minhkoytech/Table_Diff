@@ -14,7 +14,7 @@ MAX_BUCKETS = 65_536
 
 @dataclass
 class Difference:
-    change: str  # "only_left", "only_right" or "changed"
+    change: str  # "only_left", "only_right", "changed" or "duplicate_key"
     key: dict
     columns: dict = field(default_factory=dict)  # {name: (left, right)}, for "changed"
 
@@ -31,6 +31,7 @@ class Report:
     only_left: int = 0
     only_right: int = 0
     changed: int = 0
+    duplicate_keys: int = 0
     examples: list[Difference] = field(default_factory=list)
 
     @property
@@ -41,6 +42,7 @@ class Report:
             or self.only_left
             or self.only_right
             or self.changed
+            or self.duplicate_keys
         )
 
 
@@ -139,7 +141,12 @@ def compare(
         lefts, rights = by_key(left_bucket), by_key(right_bucket)
         for key_values in [*lefts, *(k for k in rights if k not in lefts)]:
             ours, theirs = lefts.get(key_values, []), rights.get(key_values, [])
-            if not theirs:
+            if len(ours) > 1 or len(theirs) > 1:
+                # Which copy belongs to which is unknowable, so say so rather than guess.
+                if sorted(map(repr, ours)) != sorted(map(repr, theirs)):
+                    report.duplicate_keys += 1
+                    note("duplicate_key", key_values)
+            elif not theirs:
                 report.only_left += 1
                 note("only_left", key_values)
             elif not ours:
