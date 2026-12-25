@@ -68,6 +68,13 @@ def test_a_change_in_any_column_is_found(pair, column):
     assert report.examples[0].key == {"id": "1"}
 
 
+@pytest.mark.parametrize("column", range(1, 9))
+def test_null_is_not_the_same_as_a_value(pair, column):
+    blank = list(ROWS[1])
+    blank[column] = None
+    assert compare(*pair(ROWS, [ROWS[0], tuple(blank), *ROWS[2:]]), ["id"]).changed == 1
+
+
 def test_missing_and_extra_rows(pair):
     report = compare(*pair(ROWS[:-1], ROWS[1:]), ["id"])
     assert (report.only_left, report.only_right, report.changed) == (1, 1, 0)
