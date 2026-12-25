@@ -143,6 +143,13 @@ def test_float_noise_below_the_digits_is_ignored(pair):
     assert compare(*pair(left, right, columns, columns), ["id"]).same
 
 
+def test_floats_too_big_for_a_decimal(pair):
+    columns = "id integer, v double precision"
+    left, right = pair([(1, 1e300), (2, 1e300)], [(1, 1e300), (2, 2e300)], columns, columns)
+    assert compare(left, right, ["id"]).changed == 1
+    assert compare(right, right, ["id"]).same
+
+
 def test_columns_on_one_side_only(pair):
     left, right = pair([(1, 2)], [(1,)], "id integer, extra integer", "id integer")
     report = compare(left, right, ["id"])

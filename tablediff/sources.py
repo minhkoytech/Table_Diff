@@ -126,11 +126,12 @@ class DuckDB(Source):
     def text_of(self, column, kind, digits):
         if kind == "float":
             # Through text, because a direct cast shows binary noise (1e20 gains 4764.73).
+            # Numbers too big for a decimal keep their own text: a failed cast alone would read as NULL.
             number = self._trimmed(f"try_cast({column}::varchar as decimal(38, {digits}))")
             infinity = f"case when {column} > 0 then 'Infinity' else '-Infinity' end"
             return (
                 f"case when isnan({column}::double) then 'NaN' when isinf({column}::double) then {infinity} "
-                f"else {number} end"
+                f"else coalesce({number}, {column}::varchar) end"
             )
         if kind == "decimal":
             return self._trimmed(column)
