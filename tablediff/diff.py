@@ -46,21 +46,26 @@ class Report:
         )
 
 
-def _match_columns(left: Source, right: Source, key) -> tuple[dict, dict, list, list]:
-    for name in key:
+def _match_columns(left: Source, right: Source, key, columns, exclude) -> tuple[dict, dict, list, list]:
+    exclude = set(exclude or ())
+    for name in [*key, *(columns or ())]:
         for side, source in (("left", left), ("right", right)):
             if name not in source.columns:
                 raise SourceError(f"no column {name!r} on the {side}")
-    wanted = (left.columns.keys() & right.columns.keys()) - set(key)
-    only_left = [n for n in left.columns if n not in right.columns]
-    only_right = [n for n in right.columns if n not in left.columns]
+    if columns:
+        wanted = set(columns) - set(key)
+        only_left, only_right = [], []
+    else:
+        wanted = (left.columns.keys() & right.columns.keys()) - set(key) - exclude
+        only_left = [n for n in left.columns if n not in right.columns and n not in exclude]
+        only_right = [n for n in right.columns if n not in left.columns and n not in exclude]
     kinds = {}
     for name in [*key, *(n for n in left.columns if n in wanted)]:
         kind = common_kind(left.columns[name], right.columns[name])
         if kind is None:
             raise SourceError(
                 f"cannot compare column {name!r}: {left.columns[name]} on the left, "
-                f"{right.columns[name]} on the right"
+                f"{right.columns[name]} on the right (leave it out with --exclude)"
             )
         kinds[name] = kind
     if any(kinds[name] == "float" for name in key):
@@ -102,11 +107,13 @@ def compare(
     left: Source,
     right: Source,
     key: list[str],
+    columns: list[str] | None = None,
+    exclude: list[str] | None = None,
     float_digits: int = 6,
     buckets: int | None = None,
     limit: int = 20,
 ) -> Report:
-    key_kinds, value_kinds, only_left, only_right = _match_columns(left, right, key)
+    key_kinds, value_kinds, only_left, only_right = _match_columns(left, right, key, columns, exclude)
     left_rows, right_rows = left.count(), right.count()
     buckets = buckets or min(max(max(left_rows, right_rows) // ROWS_PER_BUCKET, 1), MAX_BUCKETS)
     report = Report(left_rows, right_rows, only_left, only_right, buckets)

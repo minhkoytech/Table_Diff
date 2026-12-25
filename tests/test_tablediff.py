@@ -122,9 +122,18 @@ def test_columns_on_one_side_only(pair):
     left, right = pair([(1, 2)], [(1,)], "id integer, extra integer", "id integer")
     report = compare(left, right, ["id"])
     assert not report.same and report.columns_only_left == ["extra"]
+    assert compare(left, right, ["id"], exclude=["extra"]).same
 
 
 def test_unsupported_and_mismatched_types(pair):
     left, right = pair([(1, "a")], [(1, 5)], "id integer, v varchar", "id integer, v integer")
     with pytest.raises(SourceError, match="'v'"):
         compare(left, right, ["id"])
+
+
+def test_choosing_columns(pair):
+    columns = "id integer, a integer, b integer"
+    left, right = pair([(1, 1, 1)], [(1, 1, 2)], columns, columns)
+    assert compare(left, right, ["id"], columns=["a"]).same
+    assert compare(left, right, ["id"], exclude=["b"]).same
+    assert compare(left, right, ["id"], columns=["b"]).changed == 1
