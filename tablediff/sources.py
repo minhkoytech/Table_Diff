@@ -105,11 +105,15 @@ class Source:
 
 
 class DuckDB(Source):
-    def __init__(self, path: str, table: str):
-        if not Path(path).exists():
-            raise SourceError(f"no such file: {path}")
-        self.connection = duckdb.connect(path, read_only=True)
-        self.table = ".".join(quote(part) for part in table.split("."))
+    def __init__(self, path: str, table: str | None):
+        if table is None:
+            self.connection = duckdb.connect()
+            self.table = f"read_parquet('{path.replace(chr(39), chr(39) * 2)}')"
+        else:
+            if not Path(path).exists():
+                raise SourceError(f"no such file: {path}")
+            self.connection = duckdb.connect(path, read_only=True)
+            self.table = ".".join(quote(part) for part in table.split("."))
         try:
             described = self.connection.execute(f"describe select * from {self.table}").fetchall()
         except duckdb.Error as error:
@@ -155,8 +159,10 @@ class DuckDB(Source):
 
 
 def open_source(address: str) -> Source:
-    """`file.duckdb#table`."""
+    """`file.duckdb#table` or `file.parquet` (`*` allowed)."""
     place, _, table = address.partition("#")
+    if place.endswith(".parquet"):
+        return DuckDB(place, None)
     if table:
         return DuckDB(place, table)
-    raise SourceError(f"cannot tell what {place!r} is: expected file.duckdb#table")
+    raise SourceError(f"cannot tell what {place!r} is: expected file.duckdb#table or .parquet")
