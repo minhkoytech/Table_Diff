@@ -3,6 +3,7 @@
 import math
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from itertools import groupby
 
 from tablediff.sources import Source, SourceError, common_kind
@@ -72,6 +73,13 @@ def _equal(left, right, kind: str, tolerance: float) -> bool:
     return left == right or (math.isnan(left) and math.isnan(right)) or abs(left - right) <= tolerance
 
 
+def _readable(value, kind: str):
+    if value is None or kind not in ("timestamp", "timestamptz") or not value.lstrip("-").isdigit():
+        return value
+    moment = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(microseconds=int(value))
+    return moment.isoformat() if kind == "timestamptz" else moment.replace(tzinfo=None).isoformat()
+
+
 def _bucket_pairs(left: Iterator[tuple], right: Iterator[tuple]) -> Iterator[tuple[list, list]]:
     """Walk two streams sorted by bucket together, holding one bucket of each in memory."""
     sides = [groupby(stream, key=lambda row: row[0]) for stream in (left, right)]
@@ -112,10 +120,11 @@ def compare(
 
     width = len(key)
     tolerance = 10.0**-float_digits
+    kinds = key_kinds | value_kinds
 
     def note(change: str, key_values: tuple, changed: dict | None = None) -> None:
         if len(report.examples) < limit:
-            shown = dict(zip(key, key_values, strict=True))
+            shown = {n: _readable(v, kinds[n]) for n, v in zip(key, key_values, strict=True)}
             report.examples.append(Difference(change, shown, changed or {}))
 
     def by_key(rows: list[tuple]) -> dict[tuple, list[tuple]]:
@@ -138,7 +147,7 @@ def compare(
                 note("only_right", key_values)
             else:
                 changed = {
-                    name: (a, b)
+                    name: (_readable(a, kind), _readable(b, kind))
                     for (name, kind), a, b in zip(value_kinds.items(), ours[0], theirs[0], strict=True)
                     if not _equal(a, b, kind, tolerance)
                 }
