@@ -2,6 +2,7 @@
 
 import json
 import os
+import random
 
 import duckdb
 import psycopg
@@ -155,6 +156,22 @@ def test_columns_on_one_side_only(pair):
     report = compare(left, right, ["id"])
     assert not report.same and report.columns_only_left == ["extra"]
     assert compare(left, right, ["id"], exclude=["extra"]).same
+
+
+def test_against_a_plain_python_comparison(pair):
+    """Random edits, checked against the obvious way of doing it, across many buckets."""
+    chance = random.Random(7)
+    left = {i: chance.randrange(100) for i in range(3000)}
+    right = dict(left)
+    for i in chance.sample(range(3000), 40):
+        del right[i]
+    for i in chance.sample(sorted(right), 60):
+        right[i] += 1000
+    right |= {i: 0 for i in range(5000, 5030)}
+    columns = "id integer, v integer"
+    report = compare(*pair(list(left.items()), list(right.items()), columns, columns), ["id"], buckets=500)
+    assert (report.only_left, report.only_right, report.changed) == (40, 30, 60)
+    assert 0 < report.buckets_read <= 130
 
 
 def test_unsupported_and_mismatched_types(pair):
