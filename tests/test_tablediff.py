@@ -1,0 +1,68 @@
+import duckdb
+import pytest
+
+from tablediff import compare, open_source
+
+COLUMNS = """id bigint, name varchar, amount decimal(12, 3), ratio double precision, happened timestamp,
+             seen timestamp with time zone, day date, ok boolean, raw {bytes}"""
+DUCKDB_COLUMNS = COLUMNS.format(bytes="blob")
+ROWS = [
+    (1, "Hà Nội", "1.500", 0.1, "2026-01-01 00:00:00", "2026-01-01 07:00:00+07", "2026-01-01", True, "00ff"),
+    (2, "", "100", 1e20, "1969-12-31 23:59:59.999999", "2026-01-01 00:00:00+00", "0099-01-01", False, ""),
+    (3, None, None, None, None, None, None, None, None),
+    (4, "n", "-0.010", -2.5, "2026-06-01 12:00:00.5", "2026-06-01 12:00:00.5+00", "2026-06-01", True, "0a"),
+    (5, "🙂 'quoted' \"x\"", "0", float("nan"), "2000-02-29 00:00:00", None, None, None, "61"),
+    (6, "inf", "999999999.999", float("inf"), None, None, None, None, None),
+    (7, "-inf", "0.001", float("-inf"), None, None, None, None, None),
+]
+
+
+def insert(table, rows, mark, from_hex):
+    marks = [mark] * len(rows[0])
+    if len(marks) == 9:
+        marks[8] = from_hex
+    return f"insert into {table} values ({', '.join(marks)})"
+
+
+def make_duckdb(path, rows, columns=DUCKDB_COLUMNS):
+    with duckdb.connect(str(path)) as connection:
+        connection.execute(f"create table t ({columns})")
+        connection.execute("begin")
+        if rows:
+            connection.executemany(insert("t", rows, "?", "unhex(?)"), rows)
+        connection.execute("commit")
+    return f"{path}#t"
+
+
+@pytest.fixture
+def pair(tmp_path):
+    """A function giving (left, right) sources for two lists of rows."""
+    opened = []
+
+    def build(left, right, left_columns=DUCKDB_COLUMNS, right_columns=DUCKDB_COLUMNS):
+        make_duckdb(tmp_path / "left.duckdb", left, left_columns)
+        make_duckdb(tmp_path / "right.duckdb", right, right_columns)
+        opened.extend(open_source(f"{tmp_path / side}.duckdb#t") for side in ("left", "right"))
+        return opened
+
+    yield build
+    for source in opened:
+        source.close()
+
+
+def test_same_values_hash_the_same_in_both_databases(pair):
+    report = compare(*pair(ROWS, ROWS[::-1]), ["id"])
+    assert report.same
+    # Not merely judged equal after a closer look: the checksums themselves agree.
+    assert report.buckets_read == 0
+
+
+def test_missing_and_extra_rows(pair):
+    report = compare(*pair(ROWS[:-1], ROWS[1:]), ["id"])
+    assert (report.only_left, report.only_right, report.changed) == (1, 1, 0)
+
+
+def test_empty_tables(pair):
+    left, right = pair([], ROWS)
+    assert compare(left, right, ["id"]).only_right == len(ROWS)
+    assert compare(left, left, ["id"]).same
