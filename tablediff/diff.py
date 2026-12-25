@@ -65,11 +65,11 @@ def _match_columns(left: Source, right: Source, key) -> tuple[dict, dict, list, 
     return {n: kinds[n] for n in key}, {n: k for n, k in kinds.items() if n not in key}, only_left, only_right
 
 
-def _equal(left, right, kind: str) -> bool:
+def _equal(left, right, kind: str, tolerance: float) -> bool:
     if kind != "float" or left is None or right is None:
         return left == right
     left, right = float(left), float(right)
-    return left == right or (math.isnan(left) and math.isnan(right))
+    return left == right or (math.isnan(left) and math.isnan(right)) or abs(left - right) <= tolerance
 
 
 def _bucket_pairs(left: Iterator[tuple], right: Iterator[tuple]) -> Iterator[tuple[list, list]]:
@@ -111,6 +111,7 @@ def compare(
         return report
 
     width = len(key)
+    tolerance = 10.0**-float_digits
 
     def note(change: str, key_values: tuple, changed: dict | None = None) -> None:
         if len(report.examples) < limit:
@@ -139,7 +140,7 @@ def compare(
                 changed = {
                     name: (a, b)
                     for (name, kind), a, b in zip(value_kinds.items(), ours[0], theirs[0], strict=True)
-                    if not _equal(a, b, kind)
+                    if not _equal(a, b, kind, tolerance)
                 }
                 if changed:
                     report.changed += 1

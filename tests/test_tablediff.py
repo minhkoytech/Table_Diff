@@ -104,6 +104,13 @@ def test_empty_tables(pair):
     assert compare(left, left, ["id"]).same
 
 
+def test_float_noise_below_the_digits_is_ignored(pair):
+    columns = "id integer, v double precision"
+    # 0.0000005 sits on a rounding edge: the two sides may hash differently and must still end up equal.
+    left, right = [(1, 0.1 + 0.2), (2, 0.0000005)], [(1, 0.3), (2, 0.00000049999)]
+    assert compare(*pair(left, right, columns, columns), ["id"]).same
+
+
 def test_columns_on_one_side_only(pair):
     left, right = pair([(1, 2)], [(1,)], "id integer, extra integer", "id integer")
     report = compare(left, right, ["id"])
